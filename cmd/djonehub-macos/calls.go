@@ -291,6 +291,9 @@ func (a *app) applyObservedCallPoll(calls []parsedCall, now time.Time, confirmed
 			a.callRouteMu.Unlock()
 			if finishedAIRecord != nil {
 				a.ensureVoiceAgent().finishCallRecord(finishedAIRecord.ID, now)
+				if a.remoteAgentCallDispatch != nil {
+					a.remoteAgentCallDispatch(*finishedAIRecord)
+				}
 			}
 			a.syncVoiceAgentPreparation()
 			if notify != nil {
@@ -355,6 +358,9 @@ func (a *app) applyObservedCallPoll(calls []parsedCall, now time.Time, confirmed
 	}
 	if finishedAIRecord != nil {
 		a.ensureVoiceAgent().finishCallRecord(finishedAIRecord.ID, now)
+		if a.remoteAgentCallDispatch != nil {
+			a.remoteAgentCallDispatch(*finishedAIRecord)
+		}
 	}
 	if notify != nil {
 		a.forwardCallBark(*notify)

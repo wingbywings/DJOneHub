@@ -122,10 +122,12 @@ class InstallRenderTests(unittest.TestCase):
     def test_nginx_preserves_protocol_path_and_disables_replay(self):
         snippet = Path(__file__).with_name("nginx-relay.locations.conf").read_text()
         self.assertIn("location = /v1/signaling", snippet)
+        self.assertIn("location = /v1/agent-calls", snippet)
+        self.assertIn("client_max_body_size 1m;", snippet)
         self.assertIn("proxy_set_header Upgrade $http_upgrade", snippet)
         self.assertIn('proxy_set_header Connection "upgrade"', snippet)
-        self.assertEqual(snippet.count("proxy_pass http://127.0.0.1:18443;"), 3)
-        self.assertEqual(snippet.count("proxy_next_upstream off;"), 3)
+        self.assertEqual(snippet.count("proxy_pass http://127.0.0.1:18443;"), 4)
+        self.assertEqual(snippet.count("proxy_next_upstream off;"), 4)
         self.assertNotIn("ssl_certificate", snippet)
 
 

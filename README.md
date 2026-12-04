@@ -19,7 +19,7 @@ DJOneHub 是一款面向**大疆第一代 4G 模块**的第三方 macOS 管理�
 | 短信管理 | 已实现 | 接收、发送、自动轮询、验证码提取及模块旧短信清理 |
 | 来电监控 | 已实现 | 实时显示语音来电状态，并在 Web 端保留最近 100 条运行期记录 |
 | 双向语音通话 | 预览 | 使用原生 macOS 音频宿主接听或拨打电话，支持麦克风、扬声器、静音和录音 |
-| AI Voice Agent | 预览 | 支持 Qwen/OpenAI 实时语音，以及 Qwen/OpenAI STT + MiniMax LLM/TTS 级联；包含 Web Profile、实时转写、降级、审计和受控工具 |
+| AI Voice Agent | 预览 | 支持 Qwen/OpenAI 实时语音，以及 Qwen/OpenAI STT + MiniMax LLM/TTS 级联；包含 Web Profile、实时转写、降级、审计、受控工具与 iPhone App AI 接听记录同步 |
 | Bark 通知 | 已实现 | 为短信和来电分别配置 API URL、别名和消息模板；未接及 AI 接听通话均可通知 |
 | eSIM Profile | 已实现 | 读取、下载、启用、改名和删除兼容 eUICC 卡片中的 Profile |
 | Profile 号码资料 | 已实现 | 将手动填写的号码保存到模块通讯录，并按 ICCID 关联 Profile |
@@ -261,7 +261,7 @@ iPhone 远程通话当前支持按模块配置、通话 UUID 与接听路由隔�
 
 检测到来电或外呼状态后，AI Agent 会在电话接通前预先建立 Provider WebSocket；媒体通道就绪后会立即主动、简短地问候对方，不再额外等待 3 秒。未接、拒接、换来电或修改 AI Profile 时会回收预连接。该策略同时适用于 Qwen/OpenAI Realtime 和 MiniMax 级联模式。音色是 Provider 专属配置：OpenAI 推荐 `marin` 或 `cedar`，Qwen 默认 `Cherry`；Web 页面切换 Provider 时会自动修正已知的不兼容音色。
 
-AI 模式处理的入站通话会在接通时自动开始 WAV 录音，并在通话结束时停止；录音左声道保存来电方语音，右声道保存实际播放给通话方的 AI 语音，文件仍保存在本机 `recordings` 目录。若已启用来电 Bark，通话结束后还会发送一次“AI 已接听”通知。
+AI 模式处理的入站通话会在接通时自动开始 WAV 录音，并在通话结束时停止；录音左声道保存来电方语音，右声道保存实际播放给通话方的 AI 语音，文件仍保存在本机 `recordings` 目录。若已启用来电 Bark，通话结束后还会发送一次“AI 已接听”通知。配对远程 iPhone（DJ电话通 App）后，Mac Hub 会通过 Relay（`/v1/agent-calls`，仅内存临时缓存、不上传原始录音文件）将各授权线路的 AI 接听记录与通话转写同步到 App，并在 AI 接听结束后立即触发快照上报并通过 APNs（`/v1/agent-call-notifications`）向该线路已授权的 iPhone 推送新记录提醒；点击推送可直接跳转到「记录 → AI 接听」并打开对应通话转写详情，也可手动按号码/转写/线路搜索、下拉刷新与回拨。若 Relay 前置了 Nginx，请同步更新 `deploy/remote-call/nginx-relay.locations.conf`（为 `location = /v1/agent-calls` 放宽 `client_max_body_size 1m;`，避免被 `/v1/` 默认的 `8k` 限制拦截返回 413）。
 
 Qwen/OpenAI 的 Realtime PCM 输出固定使用 24 kHz，进入模块前由后端经过抗混叠滤波转换为电话原生 8 kHz；Qwen 会话使用其协议规定的 `pcm` 格式名。Swift 音频宿主按 UAC 实际接收帧数推进 Agent 播放队列，并在首包播放前保留约 200 ms 抖动缓冲，云端快速推送的长回复不会再被 400 ms 本地缓冲截断。普通话通话默认使用 `zh`、中文上下文提示、近场降噪和 `gpt-4o-transcribe` 转写。
 

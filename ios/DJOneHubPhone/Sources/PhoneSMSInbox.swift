@@ -194,13 +194,27 @@ import UserNotifications
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    let accepted = receive(notification.request.content.userInfo) != nil
-    completionHandler(accepted ? [.banner, .list, .sound] : [])
+    let userInfo = notification.request.content.userInfo
+    if receive(userInfo) != nil {
+      completionHandler([.banner, .list, .sound])
+      return
+    }
+    if PhoneAgentCallStore.shared.receiveNotification(userInfo) != nil {
+      Task { await PhoneRuntime.shared.refreshAgentCalls() }
+      completionHandler([.banner, .list, .sound])
+      return
+    }
+    completionHandler([])
   }
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void) {
-    openedNotification = receive(response.notification.request.content.userInfo)
+    let userInfo = response.notification.request.content.userInfo
+    if let smsID = receive(userInfo) {
+      openedNotification = smsID
+    } else {
+      PhoneAgentCallStore.shared.openNotification(userInfo)
+    }
     completionHandler()
   }
 }

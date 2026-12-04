@@ -141,9 +141,10 @@ final class NetworkDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebSock
     guard (200..<300).contains(r.statusCode) else {
       throw RelayHTTPFailure(statusCode: r.statusCode)
     }
+    let limit = path == "/v1/agent-calls" ? 1_048_576 : (path == "/v1/module-routes" ? 65536 : 32768)
     var data = Data()
     for try await byte in bytes {
-      guard data.count < 32768 else { throw PhoneError.invalidData }
+      guard data.count < limit else { throw PhoneError.invalidData }
       data.append(byte)
     }
     return data

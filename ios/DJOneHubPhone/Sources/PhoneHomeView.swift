@@ -16,6 +16,7 @@ enum PhoneTab: String, CaseIterable {
 struct PhoneHomeView: View {
   @ObservedObject var runtime: PhoneRuntime
   @ObservedObject private var inbox = PhoneSMSInbox.shared
+  @ObservedObject private var agentCalls = PhoneAgentCallStore.shared
   @StateObject private var contacts = PhoneContactsStore()
   @State private var tab: PhoneTab = .dialer
   @State private var clearingHistory = false
@@ -66,6 +67,9 @@ struct PhoneHomeView: View {
     }
     .onChange(of: inbox.openedNotification, initial: true) { _, value in
       if value != nil { showingContacts = false; tab = .sms; inbox.openedNotification = nil }
+    }
+    .onChange(of: agentCalls.openedNotification, initial: true) { _, value in
+      if value != nil { showingContacts = false; tab = .recents }
     }
     .onChange(of: runtime.callUUID) { _, value in
       if value != nil { clearingHistory = false; showingContacts = false }
