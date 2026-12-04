@@ -102,4 +102,118 @@ import XCTest
     XCTAssertEqual(item.previewText(matching: ""), "好的，我已记下，谢谢您")
     XCTAssertTrue(item.previewText(matching: "丰巢柜").contains("丰巢柜"))
   }
+
+  private final class TestVault: IdentityVault {
+    var data: Data?
+    func load() throws -> Data? { data }
+    func create(_ data: Data) throws { self.data = data }
+    func replace(_ data: Data) throws { self.data = data }
+  }
+
+  private final class SuspendedAgentHTTP: IdentityHTTP {
+    var continuation: CheckedContinuation<Data, Error>?
+    func post(origin: URL, path: String, body: Data, accessToken: String?) async throws -> Data {
+      try await withCheckedThrowingContinuation { continuation in
+        self.continuation = continuation
+      }
+    }
+  }
+
+  func testForgetDiscardsInFlightSyncResponseWithoutWritingCache() async throws {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathComponent("agent-calls.json")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+    let record = try makeRecord(modules: ["line-1"])
+    let vault = TestVault()
+    vault.data = try Wire.encoder().encode(record)
+    let http = SuspendedAgentHTTP()
+    let identity = PhoneIdentity(vault: vault, http: http)
+    let store = PhoneAgentCallStore(url: url)
+
+    let firstSync = Task { await store.syncOnce(identity: identity, record: record) }
+    while http.continuation == nil { await Task.yield() }
+    store.forget()
+
+    let rev = String(repeating: "c", count: 64)
+    let response = Data(#"""
+      {
+        "hub_id": "hub-1",
+        "available": true,
+        "revision": "\#(rev)",
+        "modules": [{
+          "id": "line-1",
+          "known": true,
+          "total": 1,
+          "calls": [{
+            "call_id": "late-call",
+            "number": "13800000001",
+            "direction": "incoming",
+            "started_at": "2026-12-04T08:00:00Z",
+            "messages": [],
+            "recording_available": false
+          }]
+        }]
+      }
+      """#.utf8)
+    http.continuation?.resume(returning: response)
+    await firstSync.value
+
+    XCTAssertTrue(store.items.isEmpty)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+  }
+
+  func testConcurrentSyncAwaitsInFlightRequest() async throws {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathComponent("agent-calls.json")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+    let record = try makeRecord(modules: ["line-1"])
+    let vault = TestVault()
+    vault.data = try Wire.encoder().encode(record)
+    let http = SuspendedAgentHTTP()
+    let identity = PhoneIdentity(vault: vault, http: http)
+    let store = PhoneAgentCallStore(url: url)
+
+    let first = Task { await store.syncOnce(identity: identity, record: record) }
+    while http.continuation == nil { await Task.yield() }
+
+    var secondFinished = false
+    let second = Task {
+      await store.syncOnce(identity: identity, record: record)
+      secondFinished = true
+    }
+    await Task.yield()
+    XCTAssertFalse(secondFinished, "second syncOnce must wait for in-flight request")
+
+    let rev = String(repeating: "d", count: 64)
+    let response = Data(#"""
+      {
+        "hub_id": "hub-1",
+        "available": true,
+        "revision": "\#(rev)",
+        "modules": [{
+          "id": "line-1",
+          "known": true,
+          "total": 1,
+          "calls": [{
+            "call_id": "arrived-call",
+            "number": "13800000001",
+            "direction": "incoming",
+            "started_at": "2026-12-04T08:00:00Z",
+            "messages": [],
+            "recording_available": false
+          }]
+        }]
+      }
+      """#.utf8)
+    http.continuation?.resume(returning: response)
+    await first.value
+    await second.value
+
+    XCTAssertTrue(secondFinished)
+    XCTAssertEqual(store.items.map(\.record.call_id), ["arrived-call"])
+  }
 }

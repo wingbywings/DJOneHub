@@ -65,6 +65,8 @@ final class PhoneAgentCallStore: ObservableObject {
 
   private var owner = ""
   private var principal: Principal?
+  private var generation = UUID()
+  private var syncTask: Task<Void, Never>?
   private let storageURL: URL?
 
   init(url: URL? = nil) {
@@ -85,6 +87,10 @@ final class PhoneAgentCallStore: ObservableObject {
     principal = nextPrincipal
     let nextOwner = nextPrincipal.map { (record?.relay ?? "") + "|" + $0.hub_id + "|" + $0.id } ?? ""
     guard nextOwner != owner else { return }
+    syncTask?.cancel()
+    syncTask = nil
+    syncing = false
+    generation = UUID()
     owner = nextOwner
     modules = [:]
     items = []
@@ -152,23 +158,46 @@ final class PhoneAgentCallStore: ObservableObject {
   }
 
   func syncOnce(identity: PhoneIdentity, record: StoredIdentity) async {
-    guard !syncing else { return }
     bind(record: record)
-    syncing = true
-    defer { syncing = false }
-    do {
-      let result = try await identity.agentCalls(revision: revision)
-      apply(result: result, record: record)
-    } catch let error as RelayHTTPFailure where error.statusCode == 404 {
-      statusMessage = "当前 Relay 暂不支持同步 AI 接听记录，请升级服务端"
-    } catch PhoneError.unavailable {
-      statusMessage = items.isEmpty ? "Mac 端暂未上报 AI 接听记录，请确认 Hub 已在线" : "Mac 端暂未在线，当前显示本机缓存"
-    } catch {
-      statusMessage = items.isEmpty ? "同步 AI 接听记录失败，下拉可重试" : "暂时无法刷新，当前显示本机缓存"
+    if let existing = syncTask {
+      await existing.value
+      return
     }
+    let current = generation
+    let expectedOwner = owner
+    let currentRevision = revision
+    syncing = true
+    let task = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if self.generation == current {
+          self.syncing = false
+          self.syncTask = nil
+        }
+      }
+      do {
+        let result = try await identity.agentCalls(revision: currentRevision)
+        guard !Task.isCancelled, self.generation == current, self.owner == expectedOwner else { return }
+        self.apply(result: result, record: record)
+      } catch let error as RelayHTTPFailure where error.statusCode == 404 {
+        guard !Task.isCancelled, self.generation == current else { return }
+        self.statusMessage = "当前 Relay 暂不支持同步 AI 接听记录，请升级服务端"
+      } catch PhoneError.unavailable {
+        guard !Task.isCancelled, self.generation == current else { return }
+        self.statusMessage = self.items.isEmpty ? "Mac 端暂未上报 AI 接听记录，请确认 Hub 已在线" : "Mac 端暂未在线，当前显示本机缓存"
+      } catch {
+        guard !Task.isCancelled, self.generation == current else { return }
+        self.statusMessage = self.items.isEmpty ? "同步 AI 接听记录失败，下拉可重试" : "暂时无法刷新，当前显示本机缓存"
+      }
+    }
+    syncTask = task
+    await task.value
   }
 
   func forget() {
+    syncTask?.cancel()
+    syncTask = nil
+    generation = UUID()
     owner = ""
     principal = nil
     modules = [:]

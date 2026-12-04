@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -137,7 +138,7 @@ func TestPublishRemoteAgentCallsSendsFullThenKeepalive(t *testing.T) {
 
 func TestDispatchRemoteAgentCallNotificationTriggersSyncAndPush(t *testing.T) {
 	h := newUSBDeviceHub()
-	h.aliases["line-1"] = "小米主卡"
+	h.aliases["line-1"] = strings.Repeat("卡", 60)
 	a := &app{
 		deviceID:               "line-1",
 		demo:                   true,
@@ -169,9 +170,10 @@ func TestDispatchRemoteAgentCallNotificationTriggersSyncAndPush(t *testing.T) {
 	}
 	select {
 	case notice := <-received:
-		if notice.ModuleID != "line-1" || notice.CallID != "call-99" || notice.Number != "13800009999" ||
-			notice.ModuleName != "小米主卡" || notice.Summary != "顺丰快递已放丰巢" || notice.MessageCount != 1 {
-			t.Fatalf("unexpected notice: %+v", notice)
+		if !notice.Valid() || len(notice.ModuleName) > 128 || notice.ModuleName == "" ||
+			notice.ModuleID != "line-1" || notice.CallID != "call-99" || notice.Number != "13800009999" ||
+			notice.Summary != "顺丰快递已放丰巢" || notice.MessageCount != 1 {
+			t.Fatalf("unexpected notice: %+v (len=%d valid=%v)", notice, len(notice.ModuleName), notice.Valid())
 		}
 	case <-time.After(time.Second):
 		t.Fatal("agent call notification was not dispatched")

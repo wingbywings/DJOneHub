@@ -140,14 +140,29 @@ struct PhoneRecentsView: View {
         agentModuleFilter = ""
         visibleAgentLimit = 20
         let targetID = "\(notice.module_id)::\(notice.call_id)"
+        if let item = agentStore.item(for: targetID) {
+          selectedAgentCall = item
+          agentStore.openedNotification = nil
+          return
+        }
+        let wasSyncing = agentStore.syncing
         Task {
           await runtime.refreshAgentCalls()
-          if let item = agentStore.item(for: targetID) {
-            selectedAgentCall = item
+          if agentStore.item(for: targetID) == nil && wasSyncing {
+            await runtime.refreshAgentCalls()
           }
-          if agentStore.openedNotification == notice {
+          if agentStore.openedNotification == notice, let item = agentStore.item(for: targetID) {
+            selectedAgentCall = item
             agentStore.openedNotification = nil
           }
+        }
+      }
+      .onChange(of: agentStore.items) { _, _ in
+        guard filter == .agent, let notice = agentStore.openedNotification else { return }
+        let targetID = "\(notice.module_id)::\(notice.call_id)"
+        if let item = agentStore.item(for: targetID) {
+          selectedAgentCall = item
+          agentStore.openedNotification = nil
         }
       }
       .onChange(of: runtime.modules) { _, modules in
@@ -170,7 +185,11 @@ struct PhoneRecentsView: View {
   private func filterButton(_ option: Filter) -> some View {
     Button {
       filter = option
-      if option == .agent { visibleAgentLimit = 20 }
+      if option == .agent {
+        visibleAgentLimit = 20
+      } else {
+        agentStore.openedNotification = nil
+      }
     } label: {
       Text(option.rawValue)
         .font(.system(size: 14, weight: .bold))
@@ -311,6 +330,7 @@ struct PhoneRecentsView: View {
     let soft = active ? PhoneTheme.greenSoft : PhoneTheme.violetSoft
     let callerTitle = item.displayNumber == "未知号码" ? item.displayNumber : contacts.name(for: item.displayNumber)
     return Button {
+      agentStore.openedNotification = nil
       selectedAgentCall = item
     } label: {
       HStack(alignment: .top, spacing: 12) {

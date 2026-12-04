@@ -208,7 +208,7 @@ func (h *usbDeviceHub) dispatchRemoteAgentCallNotification(a *app, call callReco
 	summary, count := a.voiceAgentCallSummary(call.ID)
 	moduleName := ""
 	if choices := h.remoteModuleNames([]string{a.deviceID}); len(choices) > 0 {
-		moduleName = choices[0].Alias
+		moduleName = agentcalls.Clean(choices[0].Alias, 128)
 	}
 	at := call.StartedAt
 	if call.EndedAt != nil && !call.EndedAt.IsZero() {
