@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iniwex5/vohive/internal/agentcalls"
 	"github.com/iniwex5/vohive/internal/callcontrol"
 	"github.com/iniwex5/vohive/internal/callsignal"
 	"github.com/iniwex5/vohive/internal/relay/identity"
@@ -31,17 +32,20 @@ var remoteCallControls bool
 
 type remoteHubService struct {
 	*remotehub.Manager
-	resume   func(context.Context, callsignal.Message) (*callsignal.Client, error)
-	refresh  func(context.Context) (string, error)
-	ice      func(context.Context, string) (turncred.Credentials, error)
-	sms      func(context.Context, voippush.SMS) error
-	stopSMS  context.CancelFunc
-	activate func()
+	resume            func(context.Context, callsignal.Message) (*callsignal.Client, error)
+	refresh           func(context.Context) (string, error)
+	ice               func(context.Context, string) (turncred.Credentials, error)
+	sms               func(context.Context, voippush.SMS) error
+	agentCallNotify   func(context.Context, voippush.AgentCallNotification) error
+	agentCallsTrigger chan struct{}
+	stopSMS           context.CancelFunc
+	activate          func()
 }
 
 type remoteHubHooks struct {
 	moduleNames  func([]string) []identity.ModuleChoice
 	moduleRoutes func([]string) []callcontrol.ModuleRouteEntry
+	agentCalls   func([]string) []agentcalls.Module
 	sendSMS      func(context.Context, smsout.Request) smsout.Result
 }
 
@@ -86,6 +90,7 @@ func startRemoteHubWithStore(ctx context.Context, profile, nativeFile string, st
 		return nil, errors.New("remote profile requires operator recovery")
 	}
 	ready := make(chan struct{})
+	agentCallsTrigger := make(chan struct{}, 1)
 	smsContext, stopSMS := context.WithCancel(ctx)
 	var smsOnce sync.Once
 	var once sync.Once
@@ -121,6 +126,10 @@ func startRemoteHubWithStore(ctx context.Context, profile, nativeFile string, st
 			go publishRemoteModuleRoutes(ctx, client.Done(), status.RelayURL, opts, token,
 				func() []callcontrol.ModuleRouteEntry { return hooks[0].moduleRoutes(status.Principal.Modules) })
 		}
+		if len(hooks) > 0 && hooks[0].agentCalls != nil {
+			go publishRemoteAgentCalls(ctx, client.Done(), agentCallsTrigger, status.RelayURL, opts, token,
+				func() []agentcalls.Module { return hooks[0].agentCalls(status.Principal.Modules) })
+		}
 	}
 	manager := remotehub.Start(ctx, remotehub.Config{
 		RecoverCalls: remoteSignalResume,
@@ -151,7 +160,7 @@ func startRemoteHubWithStore(ctx context.Context, profile, nativeFile string, st
 		Refresh:  refreshAccess,
 		Incoming: incoming,
 	})
-	return &remoteHubService{Manager: manager, stopSMS: stopSMS,
+	return &remoteHubService{Manager: manager, stopSMS: stopSMS, agentCallsTrigger: agentCallsTrigger,
 		sms: func(request context.Context, sms voippush.SMS) error {
 			// Use the current socket credential without competing with call refresh.
 			accessMu.RLock()
@@ -170,6 +179,24 @@ func startRemoteHubWithStore(ctx context.Context, profile, nativeFile string, st
 			stop := context.AfterFunc(ctx, cancel)
 			defer stop()
 			return client.SendSMS(request, token, sms)
+		},
+		agentCallNotify: func(request context.Context, notice voippush.AgentCallNotification) error {
+			accessMu.RLock()
+			token, options := access, smsOptions
+			accessMu.RUnlock()
+			if token == "" || ctx.Err() != nil {
+				return callsignal.ErrConnection
+			}
+			client, err := relayclient.New(status.RelayURL, options)
+			if err != nil {
+				return err
+			}
+			defer client.Close()
+			request, cancel := context.WithCancel(request)
+			defer cancel()
+			stop := context.AfterFunc(ctx, cancel)
+			defer stop()
+			return client.SendAgentCallNotification(request, token, notice)
 		}, activate: func() { once.Do(func() { close(ready) }) },
 		resume: func(ctx context.Context, binding callsignal.Message) (*callsignal.Client, error) {
 			config, err := store.ConnectionConfig(ctx, profile)

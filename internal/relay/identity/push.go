@@ -74,6 +74,45 @@ func (s *Store) PushEndpoint(ctx context.Context, hubToken, id, module string) (
 func (s *Store) AlertPushEndpoint(ctx context.Context, hubToken, id, module string) (PushEndpoint, error) {
 	return s.pushEndpoint(ctx, hubToken, id, module, true)
 }
+func (s *Store) AlertPushEndpointsForModule(ctx context.Context, hubToken, module string) ([]PushEndpoint, error) {
+	tx, err := s.transaction(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	hub, err := s.authenticate(ctx, tx, hubToken)
+	if err != nil || hub.Kind != "hub" || !contains(hub.Modules, module) {
+		return nil, ErrUnauthorized
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT p.identity_id,p.environment,p.token,p.registration,p.updated,i.modules FROM alert_push_endpoints p JOIN identities i ON i.id=p.identity_id WHERE i.hub_id=? AND i.tenant=? AND i.kind='installation' AND i.revoked=0 AND i.refresh_expires>? ORDER BY p.updated DESC LIMIT 64`, hub.ID, hub.Tenant, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	endpoints := make([]PushEndpoint, 0, 4)
+	for rows.Next() {
+		var e PushEndpoint
+		var modules string
+		var updated int64
+		if err := rows.Scan(&e.IdentityID, &e.Environment, &e.Token, &e.Registration, &updated, &modules); err != nil {
+			return nil, err
+		}
+		var allowed []string
+		if json.Unmarshal([]byte(modules), &allowed) != nil || !contains(allowed, module) {
+			continue
+		}
+		e.alert = true
+		e.Updated = time.UnixMilli(updated)
+		endpoints = append(endpoints, e)
+		if len(endpoints) >= 32 {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return endpoints, nil
+}
 func (s *Store) pushEndpoint(ctx context.Context, hubToken, id, module string, alert bool) (PushEndpoint, error) {
 	table := pushTable(alert)
 	tx, err := s.transaction(ctx)

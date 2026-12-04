@@ -348,6 +348,7 @@ func (h *usbDeviceHub) attach(locator usbDeviceLocator) {
 	}
 	runtime.nativeEvents = &h.nativeEvents
 	runtime.remoteSMSDispatch = func(message receivedSMS, target string) { h.dispatchRemoteSMS(runtime, message, target) }
+	runtime.remoteAgentCallDispatch = func(call callRecord) { h.dispatchRemoteAgentCallNotification(runtime, call) }
 	runtime.remoteDispatch = func(ctx context.Context, call callRecord) { h.dispatchRemote(runtime, ctx, call) }
 	runtime.remoteConnectionState = func() string {
 		h.mu.RLock()

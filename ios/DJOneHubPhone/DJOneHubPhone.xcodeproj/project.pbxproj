@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		01CABBB38A0AA6B811983984 /* PhoneRecentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B94D550A2529FCA9BAB754F /* PhoneRecentsView.swift */; };
 		0E1E4F8B4062A01A239E80F5 /* PhoneTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7771AF9D9B1A1DDDE6A70B /* PhoneTheme.swift */; };
+		118DE4E387580B9E2F61B696 /* PhoneAgentCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C9C807999336F750950C6F /* PhoneAgentCalls.swift */; };
 		18858716DE2D02D5918AEBAA /* PhoneRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150FB4D0737B5CA057C34C3C /* PhoneRuntime.swift */; };
 		1A88F81019D59774E7FA9FFE /* PhoneSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 496A4EB10DF3BD19EB3F67F1 /* PhoneSettingsView.swift */; };
 		32766E9F353B49A04735FB22 /* PhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B7FCEC7F129BFA04BD25FB /* PhoneApp.swift */; };
@@ -19,6 +20,7 @@
 		89FBAFC337F14D81F6D68230 /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65FC78B3625FC45CEB39F5DE /* Services.swift */; };
 		9217833E73161B4B9D3C1612 /* PhoneRingbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FD078FA47FFDF42778406B /* PhoneRingbackTests.swift */; };
 		99310B19D81933FACA10F5C7 /* PhoneRingback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33191E2B65706BA08933EB0B /* PhoneRingback.swift */; };
+		A1C4A1092C0A2CD3F193ADDF /* PhoneAgentCallsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1625E6933A0CE49D6B8FB4BA /* PhoneAgentCallsTests.swift */; };
 		A44418CC949C0C23763112F8 /* PhoneContacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2F6476DBD07ABBAAF64800E /* PhoneContacts.swift */; };
 		A4CA541523A8697FF94B30BD /* PairingScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CB16526F65A51DBC8D1CE2D /* PairingScanner.swift */; };
 		A7A19E1E3515AA75F8600B4A /* WebRTC-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3A607F5461A58A445092533F /* WebRTC-LICENSE.txt */; };
@@ -46,6 +48,7 @@
 /* Begin PBXFileReference section */
 		03FD078FA47FFDF42778406B /* PhoneRingbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRingbackTests.swift; sourceTree = "<group>"; };
 		150FB4D0737B5CA057C34C3C /* PhoneRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRuntime.swift; sourceTree = "<group>"; };
+		1625E6933A0CE49D6B8FB4BA /* PhoneAgentCallsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAgentCallsTests.swift; sourceTree = "<group>"; };
 		33191E2B65706BA08933EB0B /* PhoneRingback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRingback.swift; sourceTree = "<group>"; };
 		34B7FCEC7F129BFA04BD25FB /* PhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneApp.swift; sourceTree = "<group>"; };
 		37004776C8941C06CA0FA16E /* PhoneMediaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneMediaTests.swift; sourceTree = "<group>"; };
@@ -60,11 +63,12 @@
 		9B5A7B562C2DE8B64C83ACDE /* DJOneHubPhoneCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = DJOneHubPhoneCore; path = ../../shared/DJOneHubPhoneCore; sourceTree = SOURCE_ROOT; };
 		9C6153C2CED7B462832F0357 /* PhonePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePresentationTests.swift; sourceTree = "<group>"; };
 		A60553A57D74380BA204F923 /* PhoneSMSInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSMSInbox.swift; sourceTree = "<group>"; };
-		AEE37E045423FBAFE9E531E5 /* DJOneHubPhone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DJOneHubPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AEE37E045423FBAFE9E531E5 /* DJOneHubPhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DJOneHubPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE98C9930428236AE3BC95F4 /* PhoneSMSOutboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSMSOutboxTests.swift; sourceTree = "<group>"; };
 		D47B976D981AA146C968B5FF /* PhoneHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHomeView.swift; sourceTree = "<group>"; };
 		DD7771AF9D9B1A1DDDE6A70B /* PhoneTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTheme.swift; sourceTree = "<group>"; };
 		E4631392821970D824EC86ED /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F0C9C807999336F750950C6F /* PhoneAgentCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAgentCalls.swift; sourceTree = "<group>"; };
 		F2F6476DBD07ABBAAF64800E /* PhoneContacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneContacts.swift; sourceTree = "<group>"; };
 		FA0A5B4BDBE9AB80F96F6D95 /* PhoneSMSOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSMSOutbox.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -103,6 +107,7 @@
 		43ECB513083A6C89784E7B15 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				1625E6933A0CE49D6B8FB4BA /* PhoneAgentCallsTests.swift */,
 				37004776C8941C06CA0FA16E /* PhoneMediaTests.swift */,
 				9C6153C2CED7B462832F0357 /* PhonePresentationTests.swift */,
 				03FD078FA47FFDF42778406B /* PhoneRingbackTests.swift */,
@@ -124,6 +129,7 @@
 			isa = PBXGroup;
 			children = (
 				4CB16526F65A51DBC8D1CE2D /* PairingScanner.swift */,
+				F0C9C807999336F750950C6F /* PhoneAgentCalls.swift */,
 				34B7FCEC7F129BFA04BD25FB /* PhoneApp.swift */,
 				413207D3AF16D412DE40968F /* PhoneCallView.swift */,
 				F2F6476DBD07ABBAAF64800E /* PhoneContacts.swift */,
@@ -264,6 +270,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1C4A1092C0A2CD3F193ADDF /* PhoneAgentCallsTests.swift in Sources */,
 				BD846D8715BDE3416D9FF53F /* PhoneMediaTests.swift in Sources */,
 				CE3C286BDD31295CC0526366 /* PhonePresentationTests.swift in Sources */,
 				9217833E73161B4B9D3C1612 /* PhoneRingbackTests.swift in Sources */,
@@ -276,6 +283,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A4CA541523A8697FF94B30BD /* PairingScanner.swift in Sources */,
+				118DE4E387580B9E2F61B696 /* PhoneAgentCalls.swift in Sources */,
 				32766E9F353B49A04735FB22 /* PhoneApp.swift in Sources */,
 				48C873F64E7257BF9993F168 /* PhoneCallView.swift in Sources */,
 				A44418CC949C0C23763112F8 /* PhoneContacts.swift in Sources */,
@@ -379,7 +387,9 @@
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "与同一网络中的 DJOneHub 建立通话音频连接。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "接听 DJOneHub 转接的电话时需要使用麦克风。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = (
+					UIInterfaceOrientationPortrait,
+				);
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -440,7 +450,9 @@
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "与同一网络中的 DJOneHub 建立通话音频连接。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "接听 DJOneHub 转接的电话时需要使用麦克风。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = (
+					UIInterfaceOrientationPortrait,
+				);
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

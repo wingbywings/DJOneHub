@@ -137,7 +137,8 @@ type app struct {
 	remoteSessionMu   sync.Mutex
 	remoteSession     *remoteSessionHandle
 	remoteAttemptUUID string                            // guarded by callMu
-	remoteSMSDispatch func(receivedSMS, string)         // set before polling
+	remoteSMSDispatch       func(receivedSMS, string) // set before polling
+	remoteAgentCallDispatch func(callRecord)          // set before polling
 	remoteDispatch    func(context.Context, callRecord) // set before polling
 
 	remoteConnectionState func() string // set before polling

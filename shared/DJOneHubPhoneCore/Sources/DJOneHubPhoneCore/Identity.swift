@@ -243,6 +243,25 @@ extension IdentityHTTP {
     return try Wire.decoder().decode(ModuleRoutes.self, from: data).validated(principal: tokens.principal)
   }
 
+  public func agentCalls(revision: String = "") async throws -> AgentCallSyncResult {
+    // Read-only credential contract so background sync never races with call reauth.
+    guard let record = try status(), record.phase == "ready", let tokens = record.tokens else {
+      throw PhoneError.unavailable
+    }
+    try tokens.validate()
+    let body: Data
+    if revision.isEmpty {
+      body = Data("{}".utf8)
+    } else {
+      body = try Wire.encoder().encode(["revision": revision])
+    }
+    let data = try await http.post(
+      origin: Wire.origin(record.relay), path: "/v1/agent-calls", body: body,
+      accessToken: tokens.access_token)
+    guard data.count <= 1_048_576 else { throw PhoneError.invalidData }
+    return try Wire.decoder().decode(AgentCallsResponse.self, from: data).validated(principal: tokens.principal)
+  }
+
   public func ice(module: String) async throws -> ICECredentials {
     let record = try await credentials()
     guard let tokens = record.tokens, tokens.principal.modules.contains(module) else {

@@ -88,6 +88,7 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
   @Published private(set) var lineRoutes: [String: PhoneLineRoute] = [:]
   private var moduleNamesTask: Task<Void, Never>?
   private var moduleRoutesTask: Task<Void, Never>?
+  private var agentCallsTask: Task<Void, Never>?
   private static let moduleNamesCacheKey = "moduleNamesCache"
   private static let moduleRoutesCacheKey = "moduleRoutesCache"
   func moduleName(for id: String) -> String {
@@ -160,6 +161,22 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
         do { try await Task.sleep(for: .seconds(15)) } catch { return }
       }
     }
+  }
+  private func syncAgentCalls(connection id: UUID, credentials: StoredIdentity) {
+    agentCallsTask?.cancel()
+    agentCallsTask = Task { [weak self] in
+      while !Task.isCancelled {
+        guard let self, self.connectionID == id else { return }
+        if let current = (try? self.identity.status()) ?? credentials as StoredIdentity? {
+          await PhoneAgentCallStore.shared.syncOnce(identity: self.identity, record: current)
+        }
+        do { try await Task.sleep(for: .seconds(15)) } catch { return }
+      }
+    }
+  }
+  func refreshAgentCalls() async {
+    guard let record = try? identity.status(), record.phase == "ready", record.tokens != nil else { return }
+    await PhoneAgentCallStore.shared.syncOnce(identity: identity, record: record)
   }
   @Published var selectedModule = ""
   @Published var dialNumber = ""
@@ -465,6 +482,7 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
       lineRoutes = lineRoutes.filter { modules.contains($0.key) }
       restoreModuleNames(record)
       restoreModuleRoutes(record)
+      PhoneAgentCallStore.shared.bind(record: record)
       PhoneSMSInbox.shared.bind(identity: identity, environment: pushEnvironment)
       PhoneSMSOutbox.shared.bind(identity)
       if !modules.contains(selectedModule) { selectedModule = modules.first ?? "" }
@@ -485,6 +503,7 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
       try vault.remove()
       PhoneSMSInbox.shared.forget()
       PhoneSMSOutbox.shared.forget()
+      PhoneAgentCallStore.shared.forget()
       UserDefaults.standard.removeObject(forKey: Self.moduleNamesCacheKey)
       UserDefaults.standard.removeObject(forKey: Self.moduleRoutesCacheKey)
       lineRoutes = [:]
@@ -562,6 +581,8 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
     moduleNamesTask = nil
     moduleRoutesTask?.cancel()
     moduleRoutesTask = nil
+    agentCallsTask?.cancel()
+    agentCallsTask = nil
     renewRequest = nil
     renewalStarted = nil
     pingStarted = nil
@@ -597,6 +618,7 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
         self.online = true
         self.syncModuleNames(connection: id, credentials: credentials)
         self.syncModuleRoutes(connection: id, credentials: credentials)
+        self.syncAgentCalls(connection: id, credentials: credentials)
         self.status = recovering ? "正在核对通话状态" : "在线，等待来电"
         Task { [weak self] in
           guard let origin = try? Wire.origin(credentials.relay) else { return }
@@ -857,6 +879,8 @@ final class PhoneRuntime: NSObject, ObservableObject, @preconcurrency CXProvider
     moduleNamesTask = nil
     moduleRoutesTask?.cancel()
     moduleRoutesTask = nil
+    agentCallsTask?.cancel()
+    agentCallsTask = nil
     renewRequest = nil
     renewalStarted = nil
     pingStarted = nil
