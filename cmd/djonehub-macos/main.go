@@ -40,10 +40,11 @@ var webAssets embed.FS
 const defaultListenAddress = "0.0.0.0:7575"
 
 type receivedSMS struct {
-	Sender    string    `json:"sender"`
-	Content   string    `json:"content"`
-	Code      string    `json:"code,omitempty"`
-	Timestamp time.Time `json:"timestamp"`
+	Sender      string    `json:"sender"`
+	Content     string    `json:"content"`
+	Code        string    `json:"code,omitempty"`
+	Timestamp   time.Time `json:"timestamp"`
+	alreadyRead bool      `json:"-"`
 }
 
 type profileNote struct {
@@ -109,37 +110,45 @@ type app struct {
 	smsAutoCleanupME bool
 	smsLastPoll      time.Time
 	smsLastPollError string
+	smsCommand       func(string, time.Duration) (string, error)
+
+	smsNotifyMu       sync.Mutex
+	smsNotifiedPath   string
+	smsNotified       map[string]bool
+	smsNotifiedOrder  []string
+	smsNotifiedLoaded bool
+	smsNotifySeed     bool
 
 	// callRouteMu serializes route configuration with call creation. Acquire it
 	// before callMu; release before performing call lifecycle side effects.
-	callRouteMu       sync.Mutex
-	callMu            sync.RWMutex
-	activeCall        *callRecord
-	callHistory       []callRecord
-	callPollInterval  time.Duration
-	callLastPoll      time.Time
-	callLastPollError string
-	callConfigured    bool
-	lastAnswerAt      time.Time
-	lastDialAt        time.Time
-	callCommands      callcontrol.Commands
-	callContext       context.Context
-	callCancel        context.CancelFunc
-	answerCancel      context.CancelFunc
-	answerGeneration  uint64
-	controlGeneration uint64
-	callAudioOnce     sync.Once
-	callAudio         *callcontrol.AudioArbiter
-	callAudioLease    callcontrol.AudioLease
-	prepareCallVoice  func(context.Context) error
-	callAT            func(string, time.Duration) (string, error)
-	remoteCallOwner   *remoteCallOwner // guarded by callMu; never supplied by JSON
-	remoteSessionMu   sync.Mutex
-	remoteSession     *remoteSessionHandle
-	remoteAttemptUUID string                            // guarded by callMu
-	remoteSMSDispatch       func(receivedSMS, string) // set before polling
-	remoteAgentCallDispatch func(callRecord)          // set before polling
-	remoteDispatch    func(context.Context, callRecord) // set before polling
+	callRouteMu             sync.Mutex
+	callMu                  sync.RWMutex
+	activeCall              *callRecord
+	callHistory             []callRecord
+	callPollInterval        time.Duration
+	callLastPoll            time.Time
+	callLastPollError       string
+	callConfigured          bool
+	lastAnswerAt            time.Time
+	lastDialAt              time.Time
+	callCommands            callcontrol.Commands
+	callContext             context.Context
+	callCancel              context.CancelFunc
+	answerCancel            context.CancelFunc
+	answerGeneration        uint64
+	controlGeneration       uint64
+	callAudioOnce           sync.Once
+	callAudio               *callcontrol.AudioArbiter
+	callAudioLease          callcontrol.AudioLease
+	prepareCallVoice        func(context.Context) error
+	callAT                  func(string, time.Duration) (string, error)
+	remoteCallOwner         *remoteCallOwner // guarded by callMu; never supplied by JSON
+	remoteSessionMu         sync.Mutex
+	remoteSession           *remoteSessionHandle
+	remoteAttemptUUID       string                            // guarded by callMu
+	remoteSMSDispatch       func(receivedSMS, string)         // set before polling
+	remoteAgentCallDispatch func(callRecord)                  // set before polling
+	remoteDispatch          func(context.Context, callRecord) // set before polling
 
 	remoteConnectionState func() string // set before polling
 
@@ -689,7 +698,9 @@ func (a *app) mergeSMS(messages []receivedSMS) (newCount int, total int) {
 		}
 		seen[key] = true
 		a.sms = append(a.sms, item)
-		newMessages = append(newMessages, item)
+		if a.consumeSMSNotification(item) {
+			newMessages = append(newMessages, item)
+		}
 		newCount++
 	}
 	sort.SliceStable(a.sms, func(i, j int) bool {
@@ -707,6 +718,9 @@ func (a *app) mergeSMS(messages []receivedSMS) (newCount int, total int) {
 }
 
 func smsCacheKey(item receivedSMS) string {
+	if item.Sender == "PDU" {
+		return item.Sender + "\x00" + item.Content
+	}
 	return item.Sender + "\x00" + item.Content + "\x00" + item.Timestamp.Format(time.RFC3339Nano)
 }
 
@@ -749,23 +763,22 @@ func (a *app) pollSMSOnce() error {
 		return nil
 	}
 	defer a.operationMu.RUnlock()
-	if err := a.ensureUSBAT(); err != nil {
-		a.setSMSPollStatus(err)
-		return err
+	if a.smsCommand == nil {
+		if err := a.ensureUSBAT(); err != nil {
+			a.setSMSPollStatus(err)
+			return err
+		}
 	}
-	messages, err := a.readUSBATSMS()
+	batch, err := a.readUSBATSMS()
 	if err != nil {
 		a.resetUSBATIfGone(err)
 		a.setSMSPollStatus(err)
 		return err
 	}
-	newCount, total := a.mergeSMS(messages)
-	if a.smsAutoCleanupME && len(messages) > 0 {
-		before, after, cleanupErr := a.clearUSBATSMSMemory("ME")
-		if cleanupErr != nil {
-			log.Printf("auto cleanup ME SMS failed: %v", cleanupErr)
-		} else if before != after {
-			log.Printf("auto cleanup ME SMS: %d -> %d", before, after)
+	newCount, total := a.mergeSMS(batch.Messages)
+	if a.smsAutoCleanupME && len(batch.DeleteRefs) > 0 {
+		if cleanupErr := a.deleteUSBATSMSRefs(batch.DeleteRefs); cleanupErr != nil {
+			log.Printf("auto cleanup ingested SMS failed: %v", cleanupErr)
 		}
 	}
 	a.setSMSPollStatus(nil)
@@ -1187,13 +1200,22 @@ func parseUSBATQNWInfo(resp string) (mode, duplex, band string, channel uint32) 
 	return mode, duplex, band, channel
 }
 
-func (a *app) readUSBATSMS() ([]receivedSMS, error) {
-	if _, err := a.usbAT.Command("AT+CMGF=0", 3*time.Second); err != nil {
-		return nil, fmt.Errorf("set SMS PDU mode: %w", err)
+func (a *app) smsATCommand(command string, timeout time.Duration) (string, error) {
+	if a.smsCommand != nil {
+		return a.smsCommand(command, timeout)
+	}
+	if a.usbAT == nil {
+		return "", errors.New("USB AT is unavailable")
+	}
+	return a.usbAT.Command(command, timeout)
+}
+
+func (a *app) readUSBATSMS() (smsPollBatch, error) {
+	if _, err := a.smsATCommand("AT+CMGF=0", 3*time.Second); err != nil {
+		return smsPollBatch{}, fmt.Errorf("set SMS PDU mode: %w", err)
 	}
 	memories := []string{"SM", "ME"}
-	seen := make(map[string]bool)
-	messages := make([]receivedSMS, 0)
+	stored := make([]smsStoredPDU, 0)
 	var errs []string
 	for _, memory := range memories {
 		items, err := a.readUSBATSMSFromMemory(memory)
@@ -1201,76 +1223,89 @@ func (a *app) readUSBATSMS() ([]receivedSMS, error) {
 			errs = append(errs, fmt.Sprintf("%s: %v", memory, err))
 			continue
 		}
-		for _, item := range items {
-			key := item.Sender + "\x00" + item.Content + "\x00" + item.Timestamp.Format(time.RFC3339Nano)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			messages = append(messages, item)
-		}
+		stored = append(stored, items...)
 	}
-	if len(messages) == 0 && len(errs) == len(memories) {
-		return nil, fmt.Errorf("list SMS failed: %s", strings.Join(errs, "; "))
+	if len(stored) == 0 && len(errs) == len(memories) {
+		return smsPollBatch{}, fmt.Errorf("list SMS failed: %s", strings.Join(errs, "; "))
 	}
-	sort.SliceStable(messages, func(i, j int) bool {
-		return messages[i].Timestamp.After(messages[j].Timestamp)
-	})
-	return messages, nil
+	return assembleUSBATSMS(stored, time.Now()), nil
 }
 
-func (a *app) readUSBATSMSFromMemory(memory string) ([]receivedSMS, error) {
-	if _, err := a.usbAT.Command(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, memory, memory, memory), 5*time.Second); err != nil {
+func (a *app) readUSBATSMSFromMemory(memory string) ([]smsStoredPDU, error) {
+	if _, err := a.smsATCommand(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, memory, memory, memory), 5*time.Second); err != nil {
 		return nil, fmt.Errorf("select storage: %w", err)
 	}
-	resp, err := a.usbAT.Command("AT+CMGL=4", 15*time.Second)
+	resp, err := a.smsATCommand("AT+CMGL=4", 15*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("list SMS: %w", err)
 	}
 	pdus := parseUSBATCMGL(resp)
-	messages := make([]receivedSMS, 0, len(pdus))
+	stored := make([]smsStoredPDU, 0, len(pdus))
 	for _, item := range pdus {
+		entry := smsStoredPDU{
+			Memory: memory, Index: item.index, Status: item.status,
+			Header: item.header, PDU: item.pdu,
+		}
 		msg, concat, err := decodeUSBATPDU(item.header, item.pdu)
 		if err != nil {
-			messages = append(messages, receivedSMS{
-				Sender:    "PDU",
-				Content:   fmt.Sprintf("[短信解析失败] %v\n%s", err, item.pdu),
-				Timestamp: time.Now(),
-			})
+			entry.DecodeErr = err
+			stored = append(stored, entry)
 			continue
 		}
-		if concat.IsConcat {
-			if a.smsReassembler == nil {
-				a.smsReassembler = smscodec.NewReassembler()
-			}
-			complete, content := a.smsReassembler.Add(msg.Sender, concat, msg.Content)
-			if !complete {
+		entry.Sender = msg.Sender
+		entry.Content = msg.Content
+		entry.Timestamp = msg.Timestamp
+		entry.Concat = concat
+		stored = append(stored, entry)
+	}
+	return stored, nil
+}
+
+func (a *app) deleteUSBATSMSRefs(refs []smsStorageRef) error {
+	refs = uniqueSMSStorageRefs(refs)
+	if len(refs) == 0 {
+		return nil
+	}
+	var errs []string
+	current := ""
+	deleted := 0
+	for _, ref := range refs {
+		if ref.Memory != current {
+			if _, err := a.smsATCommand(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, ref.Memory, ref.Memory, ref.Memory), 5*time.Second); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: select storage: %v", ref.Memory, err))
+				current = ""
 				continue
 			}
-			msg.Content = content
-			log.Printf("USB AT long SMS reassembled: sender=%s segments=%d", msg.Sender, concat.Total)
+			current = ref.Memory
 		}
-		messages = append(messages, msg)
+		if current == "" {
+			continue
+		}
+		if _, err := a.smsATCommand(fmt.Sprintf("AT+CMGD=%d", ref.Index), 5*time.Second); err != nil {
+			errs = append(errs, fmt.Sprintf("%s[%d]: %v", ref.Memory, ref.Index, err))
+			continue
+		}
+		deleted++
 	}
-	if a.smsReassembler != nil {
-		a.smsReassembler.Cleanup(10 * time.Minute)
+	if deleted > 0 {
+		log.Printf("auto cleanup ingested SMS: deleted %d", deleted)
 	}
-	sort.SliceStable(messages, func(i, j int) bool {
-		return messages[i].Timestamp.After(messages[j].Timestamp)
-	})
-	return messages, nil
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 func (a *app) clearUSBATSMSMemory(memory string) (before, after int, err error) {
-	resp, err := a.usbAT.Command(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, memory, memory, memory), 5*time.Second)
+	resp, err := a.smsATCommand(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, memory, memory, memory), 5*time.Second)
 	if err != nil {
 		return 0, 0, fmt.Errorf("select storage: %w", err)
 	}
 	before = parseUSBATCPMSUsed(resp)
-	if _, err := a.usbAT.Command("AT+CMGD=1,4", 20*time.Second); err != nil {
+	if _, err := a.smsATCommand("AT+CMGD=1,4", 20*time.Second); err != nil {
 		return before, 0, fmt.Errorf("delete messages: %w", err)
 	}
-	resp, err = a.usbAT.Command(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, memory, memory, memory), 5*time.Second)
+	resp, err = a.smsATCommand(fmt.Sprintf(`AT+CPMS="%s","%s","%s"`, memory, memory, memory), 5*time.Second)
 	if err != nil {
 		return before, 0, fmt.Errorf("recheck storage: %w", err)
 	}
@@ -1294,7 +1329,11 @@ func parseUSBATCPMSUsed(resp string) int {
 type usbATSMSPDU struct {
 	header string
 	pdu    string
+	index  int
+	status int
 }
+
+var usbATCMGLHeaderPattern = regexp.MustCompile(`^\+CMGL:\s*(\d+)\s*,\s*(\d+)`)
 
 func parseUSBATCMGL(resp string) []usbATSMSPDU {
 	lines := splitATLines(resp)
@@ -1308,7 +1347,12 @@ func parseUSBATCMGL(resp string) []usbATSMSPDU {
 			continue
 		}
 		pdu, _ := smscodec.TrimFullPDUHexByATHeader(next, lines[i])
-		out = append(out, usbATSMSPDU{header: lines[i], pdu: pdu})
+		item := usbATSMSPDU{header: lines[i], pdu: pdu, index: -1}
+		if match := usbATCMGLHeaderPattern.FindStringSubmatch(lines[i]); len(match) == 3 {
+			item.index, _ = strconv.Atoi(match[1])
+			item.status, _ = strconv.Atoi(match[2])
+		}
+		out = append(out, item)
 		i++
 	}
 	return out
@@ -1362,6 +1406,7 @@ func (a *app) smsStatus(w http.ResponseWriter, _ *http.Request) {
 		"polling":         !a.demo && a.modem == nil,
 		"poll_interval_s": int(a.smsPollInterval.Seconds()),
 		"auto_cleanup_me": a.smsAutoCleanupME,
+		"auto_cleanup_sm": a.smsAutoCleanupME,
 		"last_poll":       lastPoll,
 		"last_poll_error": lastPollError,
 	})

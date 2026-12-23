@@ -605,6 +605,10 @@ func (h *usbDeviceHub) configureDeviceSettings(runtime *app, deviceID string) {
 	runtime.remoteCallSettingsPath = filepath.Join(directory, "remote-calls.json")
 	runtime.moduleSetupPath = filepath.Join(directory, "voice-setup-state.json")
 	runtime.moduleSetupBackupDir = filepath.Join(directory, "module-backups")
+	runtime.smsNotifiedPath = filepath.Join(directory, "sms-notified.json")
+	if err := runtime.loadSMSNotified(); err != nil {
+		log.Printf("load notified SMS records for %s: %v", deviceID, err)
+	}
 	if err := runtime.loadModuleSetupState(); err != nil {
 		log.Printf("load voice setup state for %s: %v", deviceID, err)
 	}
