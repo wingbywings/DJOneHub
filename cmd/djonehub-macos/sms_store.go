@@ -122,7 +122,6 @@ func (a *app) persistSMSNotifiedLocked() error {
 	if err := os.Rename(temporary, a.smsNotifiedPath); err != nil {
 		return fmt.Errorf("替换已通知短信记录失败: %w", err)
 	}
-	a.smsNotifySeed = false
 	return nil
 }
 
@@ -143,9 +142,35 @@ func (a *app) rememberSMSNotifiedLocked(id string) {
 	}
 }
 
+func (a *app) beginSMSNotifyBatch() bool {
+	a.smsNotifyMu.Lock()
+	defer a.smsNotifyMu.Unlock()
+	if err := a.loadSMSNotifiedLocked(); err != nil {
+		log.Printf("load notified SMS records: %v", err)
+		a.smsNotifiedLoaded = true
+		if a.smsNotified == nil {
+			a.smsNotified = make(map[string]bool)
+		}
+	}
+	return a.smsNotifySeed
+}
+
+func (a *app) finishSMSNotifyBatch(seeding bool) {
+	a.smsNotifyMu.Lock()
+	defer a.smsNotifyMu.Unlock()
+	if seeding {
+		a.smsNotifySeed = false
+	}
+	if err := a.persistSMSNotifiedLocked(); err != nil {
+		log.Printf("persist notified SMS records: %v", err)
+	}
+}
+
 // consumeSMSNotification records the message and reports whether this process
 // should still push it. Restarted hubs skip leftovers that were already notified.
-func (a *app) consumeSMSNotification(item receivedSMS) bool {
+// seeding stays true for the whole first batch so every already-read leftover
+// is suppressed together.
+func (a *app) consumeSMSNotification(item receivedSMS, seeding bool) bool {
 	if strings.HasPrefix(item.Sender, "已发送至 ") {
 		return false
 	}
@@ -162,11 +187,8 @@ func (a *app) consumeSMSNotification(item receivedSMS) bool {
 	if a.smsNotified[id] {
 		return false
 	}
-	notify := !(a.smsNotifySeed && item.alreadyRead)
+	notify := !(seeding && item.alreadyRead)
 	a.rememberSMSNotifiedLocked(id)
-	if err := a.persistSMSNotifiedLocked(); err != nil {
-		log.Printf("persist notified SMS records: %v", err)
-	}
 	return notify
 }
 
@@ -202,23 +224,68 @@ func assembleUSBATSMS(stored []smsStoredPDU, now time.Time) smsPollBatch {
 		groups[key] = append(groups[key], item)
 	}
 	for _, key := range order {
-		fragments := groups[key]
-		message, refs, complete, stale := assembleUSBATConcat(fragments, now)
-		if complete {
-			batch.Messages = append(batch.Messages, message)
-			batch.DeleteRefs = append(batch.DeleteRefs, refs...)
-			log.Printf("USB AT long SMS reassembled: sender=%s segments=%d", key.Sender, key.Total)
-			continue
-		}
-		if stale {
-			batch.DeleteRefs = append(batch.DeleteRefs, refs...)
-			log.Printf("USB AT stale incomplete SMS discarded: sender=%s segments=%d", key.Sender, key.Total)
+		for _, fragments := range partitionConcatInstances(groups[key]) {
+			message, refs, complete, stale := assembleUSBATConcat(fragments, now)
+			if complete {
+				batch.Messages = append(batch.Messages, message)
+				batch.DeleteRefs = append(batch.DeleteRefs, refs...)
+				log.Printf("USB AT long SMS reassembled: sender=%s segments=%d", key.Sender, key.Total)
+				continue
+			}
+			if stale {
+				batch.DeleteRefs = append(batch.DeleteRefs, refs...)
+				log.Printf("USB AT stale incomplete SMS discarded: sender=%s segments=%d", key.Sender, key.Total)
+			}
 		}
 	}
 	sort.SliceStable(batch.Messages, func(i, j int) bool {
 		return batch.Messages[i].Timestamp.After(batch.Messages[j].Timestamp)
 	})
 	return batch
+}
+
+func partitionConcatInstances(fragments []smsStoredPDU) [][]smsStoredPDU {
+	instances := make([][]smsStoredPDU, 0)
+	for _, fragment := range fragments {
+		placed := false
+		for i := range instances {
+			if canJoinConcatInstance(instances[i], fragment) {
+				instances[i] = append(instances[i], fragment)
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			instances = append(instances, []smsStoredPDU{fragment})
+		}
+	}
+	return instances
+}
+
+func canJoinConcatInstance(instance []smsStoredPDU, fragment smsStoredPDU) bool {
+	for _, existing := range instance {
+		if existing.Concat.Seq == fragment.Concat.Seq {
+			if existing.Content == fragment.Content && existing.Timestamp.Equal(fragment.Timestamp) {
+				continue
+			}
+			return false
+		}
+		if !concatTimestampsCompatible(existing.Timestamp, fragment.Timestamp) {
+			return false
+		}
+	}
+	return true
+}
+
+func concatTimestampsCompatible(left, right time.Time) bool {
+	if left.IsZero() || right.IsZero() {
+		return left.Equal(right)
+	}
+	delta := left.Sub(right)
+	if delta < 0 {
+		delta = -delta
+	}
+	return delta <= 2*time.Minute
 }
 
 func assembleUSBATConcat(fragments []smsStoredPDU, now time.Time) (receivedSMS, []smsStorageRef, bool, bool) {

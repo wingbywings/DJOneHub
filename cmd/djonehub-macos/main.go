@@ -682,6 +682,7 @@ func (a *app) recordSMS(sender, content string, timestamp time.Time) {
 }
 
 func (a *app) mergeSMS(messages []receivedSMS) (newCount int, total int) {
+	seeding := a.beginSMSNotifyBatch()
 	a.smsMu.Lock()
 	seen := make(map[string]bool, len(a.sms)+len(messages))
 	newMessages := make([]receivedSMS, 0, len(messages))
@@ -698,7 +699,7 @@ func (a *app) mergeSMS(messages []receivedSMS) (newCount int, total int) {
 		}
 		seen[key] = true
 		a.sms = append(a.sms, item)
-		if a.consumeSMSNotification(item) {
+		if a.consumeSMSNotification(item, seeding) {
 			newMessages = append(newMessages, item)
 		}
 		newCount++
@@ -711,6 +712,7 @@ func (a *app) mergeSMS(messages []receivedSMS) (newCount int, total int) {
 	}
 	total = len(a.sms)
 	a.smsMu.Unlock()
+	a.finishSMSNotifyBatch(seeding)
 	for _, item := range newMessages {
 		a.forwardSMSNotification(item)
 	}

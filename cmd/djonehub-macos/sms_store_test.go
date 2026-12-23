@@ -57,6 +57,33 @@ func TestAssembleUSBATSMSKeepsIncompleteAndDeletesCompleted(t *testing.T) {
 	}
 }
 
+func TestAssembleUSBATSMSSeparatesReusedConcatReference(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 31, 0, 0, time.UTC)
+	firstAt := now.Add(-48 * time.Hour)
+	secondAt := now.Add(-2 * time.Hour)
+	batch := assembleUSBATSMS([]smsStoredPDU{
+		{Memory: "SM", Index: 1, Status: 1, Sender: "giffgaff", Content: "first-", Timestamp: firstAt, Concat: concatPart(28, 2, 1)},
+		{Memory: "SM", Index: 2, Status: 1, Sender: "giffgaff", Content: "one", Timestamp: firstAt, Concat: concatPart(28, 2, 2)},
+		{Memory: "SM", Index: 3, Status: 0, Sender: "giffgaff", Content: "second-", Timestamp: secondAt, Concat: concatPart(28, 2, 1)},
+		{Memory: "SM", Index: 4, Status: 0, Sender: "giffgaff", Content: "two", Timestamp: secondAt, Concat: concatPart(28, 2, 2)},
+		{Memory: "ME", Index: 1, Status: 1, Sender: "giffgaff", Content: "first-", Timestamp: firstAt, Concat: concatPart(28, 2, 1)},
+		{Memory: "ME", Index: 2, Status: 1, Sender: "giffgaff", Content: "one", Timestamp: firstAt, Concat: concatPart(28, 2, 2)},
+	}, now)
+	if len(batch.Messages) != 2 {
+		t.Fatalf("messages=%d want 2: %+v", len(batch.Messages), batch.Messages)
+	}
+	got := map[string]bool{}
+	for _, message := range batch.Messages {
+		got[message.Content] = true
+	}
+	if !got["first-one"] || !got["second-two"] {
+		t.Fatalf("assembled contents = %v", got)
+	}
+	if refs := refsKey(batch.DeleteRefs); refs != "SM:1,SM:2,SM:3,SM:4,ME:1,ME:2" {
+		t.Fatalf("delete refs = %s", refs)
+	}
+}
+
 func TestMergeSMSSkipsPersistedNotificationsAfterRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sms-notified.json")
 	received := make(chan string, 4)
@@ -103,6 +130,29 @@ func TestMergeSMSSeedsAlreadyReadMessagesWithoutNotify(t *testing.T) {
 		t.Fatalf("unread merge newCount = %d, want 1", newCount)
 	}
 	waitBarkPath(t, received, "/停机期间新短信")
+}
+
+func TestMergeSMSSeedsEntireInitialBatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sms-notified.json")
+	received := make(chan string, 4)
+	instance := barkSMSApp(received)
+	instance.smsNotifiedPath = path
+	unread := receivedSMS{
+		Sender: "10086", Content: "停机期间新短信", Timestamp: time.Date(2026, 12, 23, 11, 25, 17, 0, time.UTC),
+	}
+	firstRead := receivedSMS{
+		Sender: "giffgaff", Content: "历史短信一", Timestamp: time.Date(2026, 12, 13, 1, 14, 13, 0, time.UTC),
+		alreadyRead: true,
+	}
+	secondRead := receivedSMS{
+		Sender: "giffgaff", Content: "历史短信二", Timestamp: time.Date(2026, 12, 14, 1, 14, 13, 0, time.UTC),
+		alreadyRead: true,
+	}
+	if newCount, _ := instance.mergeSMS([]receivedSMS{unread, firstRead, secondRead}); newCount != 3 {
+		t.Fatalf("mixed seed merge newCount = %d, want 3", newCount)
+	}
+	waitBarkPath(t, received, "/停机期间新短信")
+	assertNoBarkRequest(t, received)
 }
 
 func TestPollSMSOnceDeletesSIMLeftoversAndDoesNotRenotify(t *testing.T) {
